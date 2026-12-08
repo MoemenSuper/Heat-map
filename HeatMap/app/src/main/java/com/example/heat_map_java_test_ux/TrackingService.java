@@ -14,6 +14,7 @@ import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Looper;
 import android.util.Log;
+import android.os.Handler;
 
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
@@ -25,6 +26,7 @@ import com.google.android.gms.location.LocationResult;
 import com.google.android.gms.location.LocationServices;
 import com.google.android.gms.location.Priority;
 
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -51,12 +53,21 @@ public class TrackingService extends Service {
 
     private static final long MIN_SESSION_AGE_FOR_BLOCK_MS = 25_000L;
     private static final float MIN_SESSION_DISTANCE_FOR_BLOCK_M = 180f;
-    
+
     private FusedLocationProviderClient fusedLocationClient;
-    private LocationCallback locationCallback;
+
     private HandlerThread locationThread;
+    private Handler locationHandler;
+    private Handler mainHandler;
+
+    // Only accessed on the location thread.
+    private LocationCallback activeLocationCallback;
+
+    // Changes whenever a tracking session starts or stops.
+    // Old callbacks become invalid as soon as the generation changes.
+    private final AtomicLong sessionGeneration = new AtomicLong(0L);
     private final IBinder binder = new LocalBinder();
-    
+
     private Location lastRawLocation = null;
     private long lastRawTimeMs = -1L;
     private long sessionStartMs = -1L;
@@ -70,10 +81,13 @@ public class TrackingService extends Service {
 
     public interface LocationUpdateListener {
         void onLocationUpdate(Location location);
+
         void onCheatingDetected(String reason);
     }
-    
-    private LocationUpdateListener listener;
+
+    // The listener is assigned by the Activity but also read by the
+    // background location thread, so volatile ensures visibility between threads.
+    private volatile LocationUpdateListener listener;
 
     public class LocalBinder extends Binder {
         TrackingService getService() {
@@ -84,29 +98,20 @@ public class TrackingService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this);
         createNotificationChannel();
+
+        // Initialize detection state before any location callback can run.
         resetDetectionState();
 
+        // Deliver Activity listener notifications on the main thread.
+        mainHandler = new Handler(Looper.getMainLooper());
+
+        // Give all GPS processing and anti-cheat state a single owner thread.
         locationThread = new HandlerThread("heatmap-location-thread");
         locationThread.start();
-        
-        locationCallback = new LocationCallback() {
-            @Override
-            public void onLocationResult(LocationResult locationResult) {
-                if (locationResult == null) return;
-                for (Location location : locationResult.getLocations()) {
-                    // fixed by Moemen: if cheating is already reported in this batch, stop processing
-                    if (cheatingAlreadyReported) break;
-
-                    if (isLocationValid(location)) {
-                        if (listener != null) {
-                            listener.onLocationUpdate(location);
-                        }
-                    }
-                }
-            }
-        };
+        locationHandler = new Handler(locationThread.getLooper());
     }
 
     private void resetDetectionState() {
@@ -231,20 +236,25 @@ public class TrackingService extends Service {
         return sustainedFastPattern || strongWindowPattern;
     }
 
-    private boolean isLikelyGpsJump(float distanceMeters, float deltaSeconds, float accuracyMeters) {
+    // Detect extreme GPS displacement independently of reported accuracy.
+    private boolean isLikelyGpsJump(float distanceMeters, float deltaSeconds) {
         float impliedSpeed = distanceMeters / Math.max(deltaSeconds, 0.001f);
-        return distanceMeters > 140f && impliedSpeed > 15f && accuracyMeters > 10f;
+
+        // Discard physically implausible isolated jumps without accusing the player.
+        return distanceMeters > 140f && impliedSpeed > 15f;
     }
 
-    private boolean isLocationValid(Location newLocation) {
-        if (newLocation == null) return false;
+    private boolean isLocationValid(Location newLocation, long generation) {
+        if (newLocation == null)
+            return false;
 
         if (cheatingAlreadyReported) {
             return false;
         }
 
         long nowMs = locationTimeMs(newLocation);
-        if (nowMs <= 0) return false;
+        if (nowMs <= 0)
+            return false;
 
         if (sessionStartMs <= 0) {
             sessionStartMs = nowMs;
@@ -253,7 +263,8 @@ public class TrackingService extends Service {
         if (isMockLocation(newLocation)) {
             Log.w(TAG, "Cheating detected: mock location provider used");
             cheatingAlreadyReported = true;
-            if (listener != null) listener.onCheatingDetected("fake gps detected");
+            // Capture the listener once because the Activity may detach concurrently.
+            notifyCheatingDetected(generation, "fake gps detected");
             return false;
         }
 
@@ -288,9 +299,20 @@ public class TrackingService extends Service {
         float distanceMeters = lastRawLocation.distanceTo(newLocation);
         float computedSpeed = distanceMeters / Math.max(deltaSeconds, 0.001f);
         float observedSpeed = blendedSpeed(newLocation, computedSpeed);
-        float lastMedian = recentMedianSpeed();
-        float acceleration = Math.abs(observedSpeed - lastMedian) / Math.max(deltaSeconds, 0.001f);
+        // Reject suspicious GPS jumps without replacing the last trusted location.
+        if (isLikelyGpsJump(distanceMeters, deltaSeconds)) {
+            Log.w(TAG, "Dropped GPS jump: dist=" + distanceMeters + "m speed="
+                    + (observedSpeed * 3.6f) + "km/h");
 
+            // Keep the trusted baseline so a temporary GPS glitch cannot corrupt recovery.
+            return false;
+        }
+
+        float lastMedian = recentMedianSpeed();
+        float acceleration = Math.abs(observedSpeed - lastMedian)
+                / Math.max(deltaSeconds, 0.001f);
+
+        // Only accepted GPS samples contribute to movement evidence and distance.
         addSpeedSample(observedSpeed);
         sessionDistanceMeters += Math.min(distanceMeters, 80f);
         updateVehicleEvidence(observedSpeed, acceleration, distanceMeters, deltaSeconds, nowMs);
@@ -301,13 +323,9 @@ public class TrackingService extends Service {
         if (shouldTriggerVehicleDetection(nowMs)) {
             Log.w(TAG, "Cheating detected: sustained vehicle-like movement");
             cheatingAlreadyReported = true;
-            if (listener != null) listener.onCheatingDetected("vehicle movement detected");
-            return false;
-        }
 
-        // fixed by Moemen: huge jumps are dropped quietly so they cannot kill a legit run
-        if (isLikelyGpsJump(distanceMeters, deltaSeconds, newLocation.getAccuracy())) {
-            Log.w(TAG, "Dropped GPS jump: dist=" + distanceMeters + "m speed=" + (observedSpeed * 3.6f) + "km/h");
+            // Capture the listener once because the Activity may detach concurrently.
+            notifyCheatingDetected(generation, "vehicle movement detected");
             return false;
         }
 
@@ -318,26 +336,129 @@ public class TrackingService extends Service {
         return true;
     }
 
+    // Deliver anti-cheat notifications only if their originating session is still
+    // active.
+    private void notifyCheatingDetected(long generation, String reason) {
+        mainHandler.post(() -> {
+            if (generation != sessionGeneration.get()) {
+                return;
+            }
+
+            LocationUpdateListener currentListener = listener;
+            if (currentListener != null) {
+                currentListener.onCheatingDetected(reason);
+            }
+        });
+    }
+
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        resetDetectionState();
+        // Immediately invalidate callbacks belonging to any previous session.
+        long generation = sessionGeneration.incrementAndGet();
+
         startForeground(NOTIFICATION_ID, createNotification());
-        startLocationUpdates();
-        return START_STICKY;
+
+        // Reset detection and register GPS on the same thread that processes locations.
+        locationHandler.post(() -> startLocationUpdates(generation));
+
+        return START_NOT_STICKY;
     }
 
     @SuppressLint("MissingPermission")
-    private void startLocationUpdates() {
-        LocationRequest locationRequest = new LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 2000L)
+    private void startLocationUpdates(long generation) {
+        // A newer start or stop request may have superseded this queued operation.
+        if (generation != sessionGeneration.get()) {
+            return;
+        }
+
+        // Reset all anti-cheat state on its owning thread.
+        resetDetectionState();
+
+        // Remove any callback left over from an earlier session.
+        removeLocationUpdatesOnHandler();
+
+        if (generation != sessionGeneration.get()) {
+            return;
+        }
+
+        LocationRequest locationRequest = new LocationRequest.Builder(
+                Priority.PRIORITY_HIGH_ACCURACY, 2000L)
                 .setMinUpdateDistanceMeters(2f)
                 .build();
 
-        Looper callbackLooper = locationThread != null ? locationThread.getLooper() : Looper.getMainLooper();
-        fusedLocationClient.requestLocationUpdates(locationRequest, locationCallback, callbackLooper);
+        // This callback belongs exclusively to the current session generation.
+        LocationCallback newCallback = new LocationCallback() {
+            @Override
+            public void onLocationResult(LocationResult locationResult) {
+                if (locationResult == null
+                        || generation != sessionGeneration.get()) {
+                    return;
+                }
+
+                for (Location location : locationResult.getLocations()) {
+                    // Stop processing immediately if this session has become obsolete.
+                    if (generation != sessionGeneration.get()
+                            || cheatingAlreadyReported) {
+                        break;
+                    }
+
+                    if (isLocationValid(location, generation)) {
+                        // Deliver valid locations only if this session is still current.
+                        mainHandler.post(() -> {
+                            if (generation != sessionGeneration.get()) {
+                                return;
+                            }
+
+                            LocationUpdateListener currentListener = listener;
+                            if (currentListener != null) {
+                                currentListener.onLocationUpdate(location);
+                            }
+                        });
+                    }
+                }
+            }
+        };
+
+        activeLocationCallback = newCallback;
+
+        fusedLocationClient.requestLocationUpdates(
+                locationRequest,
+                newCallback,
+                locationHandler.getLooper())
+                .addOnSuccessListener(unused -> {
+                    // Registration may finish after this session has already stopped.
+                    if (generation != sessionGeneration.get()) {
+                        fusedLocationClient.removeLocationUpdates(newCallback)
+                                .addOnFailureListener(
+                                        error -> Log.w(TAG, "Failed to remove obsolete location callback", error));
+                    }
+                })
+                .addOnFailureListener(error -> Log.e(TAG, "Failed to register location updates", error));
     }
 
+    // Must only be called on the location thread.
+    private void removeLocationUpdatesOnHandler() {
+        LocationCallback callback = activeLocationCallback;
+        activeLocationCallback = null;
+
+        if (callback != null && fusedLocationClient != null) {
+            fusedLocationClient.removeLocationUpdates(callback)
+                    .addOnFailureListener(error -> Log.w(TAG, "Failed to remove location updates", error));
+        }
+    }
+
+    // Invalidates the current session immediately, then removes its GPS callback.
     private void stopLocationUpdates() {
-        fusedLocationClient.removeLocationUpdates(locationCallback);
+        sessionGeneration.incrementAndGet();
+
+        if (locationHandler != null) {
+            locationHandler.post(this::removeLocationUpdatesOnHandler);
+        }
+    }
+
+    // Stops GPS collection immediately when the user ends a tracking session.
+    public void stopTracking() {
+        stopLocationUpdates();
     }
 
     private Notification createNotification() {
@@ -380,12 +501,16 @@ public class TrackingService extends Service {
 
     @Override
     public void onDestroy() {
+        // Invalidate queued and future callbacks before shutting down the thread.
         stopLocationUpdates();
+
         if (locationThread != null) {
-            // added by Moemen: free background callback thread when service is destroyed
+            // Process the queued removal request before terminating the thread.
             locationThread.quitSafely();
             locationThread = null;
+            locationHandler = null;
         }
+
         super.onDestroy();
     }
 }
