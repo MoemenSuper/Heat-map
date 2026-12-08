@@ -13,3 +13,17 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Nested IDE metadata
+/app/.idea/
+/.project
+# Generated APKs
+*.apk
+# Temporary source and UI backups
+*.bak
+*.backup-*
+*.before-*
+# Local backup directories
+/backups/
+/ui-backups/
+/ui_patch_backups/
