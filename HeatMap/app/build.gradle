@@ -19,6 +19,7 @@ android {
 
     buildFeatures {
         buildConfig true
+        resValues true
     }
 
     buildTypes {
@@ -43,7 +44,8 @@ dependencies {
     implementation 'com.google.android.gms:play-services-maps:18.2.0'
     implementation 'com.google.android.gms:play-services-location:21.3.0'
     implementation 'com.google.maps.android:android-maps-utils:3.8.2'
-    
+    // MapLibre Native with the stable OpenGL ES rendering backend.
+    implementation 'org.maplibre.gl:android-sdk-opengl:13.8.0'
     // JTS for Polygon Boolean Operations (Subtraction)
     implementation 'org.locationtech.jts:jts-core:1.20.0'
 
