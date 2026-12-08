@@ -95,6 +95,9 @@ public class LeaderboardActivity extends AppCompatActivity {
     private ValueEventListener usersListener;
     private ValueEventListener userColorListener;
     private ValueEventListener territoriesListener;
+    // Separate listener: this one calculates the area ranking for every player.
+    private ValueEventListener leaderboardTerritoriesListener;
+    private final Map<String, Double> calculatedTerritoryAreas = new HashMap<>();
 
     private FirebaseAuth auth;
     private String currentUserId;
@@ -193,10 +196,8 @@ public class LeaderboardActivity extends AppCompatActivity {
             currentUserId = currentUser.getUid();
             currentUserRef = usersRef.child(currentUserId);
             myTerritoriesQuery = territoriesRef.orderByChild("userId").equalTo(currentUserId);
-            attachMesStatsListeners();
         }
 
-        fetchUsers();
         animatePodium();
     }
 
@@ -243,6 +244,9 @@ public class LeaderboardActivity extends AppCompatActivity {
     protected void onStop() {
         super.onStop();
         if (usersRef != null && usersListener != null) usersRef.removeEventListener(usersListener);
+        if (territoriesRef != null && leaderboardTerritoriesListener != null) territoriesRef.removeEventListener(leaderboardTerritoriesListener);
+        leaderboardTerritoriesListener = null;
+        usersListener = null;
         if (currentUserRef != null && userColorListener != null) currentUserRef.child("territoryColor").removeEventListener(userColorListener);
         if (myTerritoriesQuery != null && territoriesListener != null) myTerritoriesQuery.removeEventListener(territoriesListener);
     }
@@ -251,6 +255,7 @@ public class LeaderboardActivity extends AppCompatActivity {
     protected void onStart() {
         super.onStart();
         fetchUsers();
+        attachLeaderboardTerritoryListener();
         attachMesStatsListeners();
     }
 
@@ -309,7 +314,61 @@ public class LeaderboardActivity extends AppCompatActivity {
         myTerritoriesQuery.addValueEventListener(territoriesListener);
     }
 
+    // Recalculate every player's claimed area from the territories that currently exist.
+    private void attachLeaderboardTerritoryListener() {
+        if (territoriesRef == null) return;
+
+        if (leaderboardTerritoriesListener != null) {
+            territoriesRef.removeEventListener(leaderboardTerritoriesListener);
+        }
+
+        leaderboardTerritoriesListener = new ValueEventListener() {
+            @Override
+            public void onDataChange(@NonNull DataSnapshot snapshot) {
+                calculatedTerritoryAreas.clear();
+
+                for (DataSnapshot child : snapshot.getChildren()) {
+                    Territory territory = child.getValue(Territory.class);
+
+                    if (territory == null || territory.userId == null
+                            || territory.userId.trim().isEmpty()) {
+                        continue;
+                    }
+
+                    // Sum the areas of all currently stored territories for this owner.
+                    double area = Math.max(0d, territory.area);
+                    Double previous = calculatedTerritoryAreas.get(territory.userId);
+                    calculatedTerritoryAreas.put(
+                            territory.userId,
+                            (previous != null ? previous : 0d) + area
+                    );
+                }
+
+                applyCalculatedTerritoryAreas();
+                sortAndDisplay();
+            }
+
+            @Override
+            public void onCancelled(@NonNull DatabaseError error) {
+                // Keep the last displayed values if Firebase reports a read error.
+            }
+        };
+
+        territoriesRef.addValueEventListener(leaderboardTerritoriesListener);
+    }
+
+    // Keep the displayed ranking values derived from the latest territory snapshot.
+    private void applyCalculatedTerritoryAreas() {
+        for (User user : userList) {
+            if (user.userId == null) continue;
+
+            Double calculatedArea = calculatedTerritoryAreas.get(user.userId);
+            user.totalAreaClaimed = calculatedArea != null ? calculatedArea : 0d;
+        }
+    }
     private void fetchUsers() {
+        if (usersRef == null) return;
+        if (usersListener != null) usersRef.removeEventListener(usersListener);
         progressBar.setVisibility(View.VISIBLE);
         usersListener = new ValueEventListener() {
             @Override
@@ -322,7 +381,8 @@ public class LeaderboardActivity extends AppCompatActivity {
                         userList.add(user);
                     }
                 }
-                sortAndDisplay();
+                applyCalculatedTerritoryAreas();
+            sortAndDisplay();
                 progressBar.setVisibility(View.GONE);
             }
             @Override public void onCancelled(@NonNull DatabaseError error) { progressBar.setVisibility(View.GONE); }
