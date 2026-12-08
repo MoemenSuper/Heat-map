@@ -7,15 +7,16 @@
     android:background="@color/dark_background"
     tools:context=".MapActivity">
 
-    <androidx.fragment.app.FragmentContainerView
-        android:id="@+id/map"
-        android:name="com.google.android.gms.maps.SupportMapFragment"
-        android:layout_width="0dp"
-        android:layout_height="0dp"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
+    <org.maplibre.android.maps.MapView
+    android:id="@+id/map"
+    android:layout_width="0dp"
+    android:layout_height="0dp"
+    app:maplibre_uiAttribution="true"
+    app:maplibre_uiLogo="true"
+    app:layout_constraintBottom_toBottomOf="parent"
+    app:layout_constraintEnd_toEndOf="parent"
+    app:layout_constraintStart_toStartOf="parent"
+    app:layout_constraintTop_toTopOf="parent" />
 
     <!-- Left Side Controls (Profile and Leaderboard) -->
     <LinearLayout
@@ -35,10 +36,10 @@
             android:layout_width="48dp"
             android:layout_height="48dp"
             android:layout_marginBottom="12dp"
-            app:cardBackgroundColor="#CC1E1E1E"
-            app:cardCornerRadius="14dp"
-            app:cardElevation="6dp"
-            app:strokeColor="#30FFFFFF"
+            app:cardBackgroundColor="#E6191919"
+            app:cardCornerRadius="18dp"
+            app:cardElevation="8dp"
+            app:strokeColor="#55FF6A00"
             app:strokeWidth="1dp">
 
             <ImageView
@@ -46,8 +47,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:padding="12dp"
-                android:src="@android:drawable/ic_menu_myplaces"
-                app:tint="@color/heat_orange" />
+                android:src="@drawable/ic_heat_profile"
+                app:tint="@null" />
         </com.google.android.material.card.MaterialCardView>
 
         <!-- Leaderboard Button -->
@@ -55,18 +56,18 @@
             android:id="@+id/leaderboard_button"
             android:layout_width="48dp"
             android:layout_height="48dp"
-            app:cardBackgroundColor="#CC1E1E1E"
-            app:cardCornerRadius="14dp"
-            app:cardElevation="6dp"
-            app:strokeColor="#30FFFFFF"
+            app:cardBackgroundColor="#E6191919"
+            app:cardCornerRadius="18dp"
+            app:cardElevation="8dp"
+            app:strokeColor="#55FF6A00"
             app:strokeWidth="1dp">
 
             <ImageView
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:padding="12dp"
-                android:src="@android:drawable/btn_star_big_on"
-                app:tint="@color/heat_yellow" />
+                android:src="@drawable/ic_heat_leaderboard"
+                app:tint="@null" />
         </com.google.android.material.card.MaterialCardView>
     </LinearLayout>
 
@@ -89,8 +90,8 @@
             android:layout_height="48dp"
             android:layout_marginBottom="12dp"
             app:cardBackgroundColor="#CCFFFFFF"
-            app:cardCornerRadius="14dp"
-            app:cardElevation="6dp"
+            app:cardCornerRadius="18dp"
+            app:cardElevation="8dp"
             app:strokeColor="#30000000"
             app:strokeWidth="1dp">
 
@@ -135,8 +136,8 @@
             android:layout_width="48dp"
             android:layout_height="48dp"
             app:cardBackgroundColor="#CCFFFFFF"
-            app:cardCornerRadius="14dp"
-            app:cardElevation="6dp"
+            app:cardCornerRadius="18dp"
+            app:cardElevation="8dp"
             app:strokeColor="#30000000"
             app:strokeWidth="1dp"
             android:visibility="visible">
@@ -157,7 +158,7 @@
         android:layout_height="wrap_content"
         android:layout_marginStart="16dp"
         android:layout_marginEnd="16dp"
-        android:layout_marginBottom="24dp"
+        android:layout_marginBottom="48dp"
         android:background="@drawable/map_overlay_card"
         android:orientation="vertical"
         android:padding="24dp"
