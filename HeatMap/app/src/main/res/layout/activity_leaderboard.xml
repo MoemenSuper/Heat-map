@@ -28,7 +28,7 @@
                     android:id="@+id/toolbar"
                     android:layout_width="match_parent"
                     android:layout_height="?attr/actionBarSize"
-                    app:navigationIcon="@android:drawable/ic_menu_revert"
+                    app:navigationIcon="@drawable/ic_arrow_back"
                     app:navigationIconTint="@color/white">
 
                     <TextView
@@ -106,7 +106,7 @@
                         <ImageView
                             android:layout_width="24dp"
                             android:layout_height="24dp"
-                            android:src="@android:drawable/btn_star_big_on"
+                            android:src="@drawable/ic_trophy"
                             app:tint="@color/heat_yellow" />
 
                         <TextView
@@ -261,10 +261,11 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="THIS MONTH"
-                            android:textColor="@color/white"
+                            android:textColor="@color/period_button_text"
                             android:textSize="10sp"
-                            app:strokeColor="@color/heat_start"
-                            app:cornerRadius="12dp" />
+                            app:strokeColor="@color/period_button_stroke"
+                            app:cornerRadius="12dp"
+                            app:backgroundTint="@color/period_button_bg" />
 
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/period_last_month"
@@ -272,10 +273,11 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="LAST MONTH"
-                            android:textColor="@color/white"
+                            android:textColor="@color/period_button_text"
                             android:textSize="10sp"
-                            app:strokeColor="@color/divider_color"
-                            app:cornerRadius="12dp" />
+                            app:strokeColor="@color/period_button_stroke"
+                            app:cornerRadius="12dp"
+                            app:backgroundTint="@color/period_button_bg" />
 
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/period_three_months"
@@ -283,10 +285,11 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="3 MONTHS"
-                            android:textColor="@color/white"
+                            android:textColor="@color/period_button_text"
                             android:textSize="10sp"
-                            app:strokeColor="@color/divider_color"
-                            app:cornerRadius="12dp" />
+                            app:strokeColor="@color/period_button_stroke"
+                            app:cornerRadius="12dp"
+                            app:backgroundTint="@color/period_button_bg" />
 
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/period_all_time"
@@ -294,10 +297,11 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="ALL TIME"
-                            android:textColor="@color/white"
+                            android:textColor="@color/period_button_text"
                             android:textSize="10sp"
-                            app:strokeColor="@color/divider_color"
-                            app:cornerRadius="12dp" />
+                            app:strokeColor="@color/period_button_stroke"
+                            app:cornerRadius="12dp"
+                            app:backgroundTint="@color/period_button_bg" />
 
                     </com.google.android.material.button.MaterialButtonToggleGroup>
                 </HorizontalScrollView>

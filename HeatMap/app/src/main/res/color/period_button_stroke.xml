@@ -1,0 +1,4 @@
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_checked="true" android:color="#FFFF6A00"/>
+    <item android:color="#FF383838"/>
+</selector>
