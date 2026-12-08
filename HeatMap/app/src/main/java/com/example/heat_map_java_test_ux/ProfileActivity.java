@@ -41,6 +41,7 @@ public class ProfileActivity extends AppCompatActivity {
     private FirebaseAuth mAuth;
     private DatabaseReference mUserRef;
     private DatabaseReference mTerritoryRef;
+    private String profileUserId;
     private ValueEventListener userProfileListener;
     private ValueEventListener territoryStatsListener;
 
@@ -66,6 +67,9 @@ public class ProfileActivity extends AppCompatActivity {
         if (!isOtherProfile) {
             userId = currentUser.getUid();
         }
+
+        // Retain the target ID so Firebase listeners can be reattached in onStart().
+        profileUserId = userId;
 
         String dbUrl = "https://heatmap-48e81-default-rtdb.europe-west1.firebasedatabase.app/";
         mUserRef = FirebaseDatabase.getInstance(dbUrl).getReference("users").child(userId);
@@ -110,8 +114,20 @@ public class ProfileActivity extends AppCompatActivity {
             setupColorPickers();
         }
 
-        loadUserProfile();
-        calculateStatsFromExistingData(userId);
+    }
+
+    // Attach listeners only while the Profile screen is visible.
+    @Override
+    protected void onStart() {
+        super.onStart();
+
+        if (mUserRef != null) {
+            loadUserProfile();
+        }
+
+        if (mTerritoryRef != null && profileUserId != null) {
+            calculateStatsFromExistingData(profileUserId);
+        }
     }
 
     private void setupColorPickers() {
@@ -134,10 +150,18 @@ public class ProfileActivity extends AppCompatActivity {
     }
 
     private void updateTerritoryColor(String hexColor) {
+        if (mUserRef == null) return;
+
+        // Update the preview only after Firebase confirms the write.
         mUserRef.child("territoryColor").setValue(hexColor)
                 .addOnSuccessListener(aVoid -> {
                     Toast.makeText(this, "Territory color updated!", Toast.LENGTH_SHORT).show();
                     updateColorSelectionUI(hexColor);
+                })
+                .addOnFailureListener(error -> {
+                    Log.e(TAG, "Could not update territory color", error);
+                    Toast.makeText(this, "Could not update territory color.",
+                            Toast.LENGTH_LONG).show();
                 });
     }
 
@@ -166,9 +190,25 @@ public class ProfileActivity extends AppCompatActivity {
 
         builder.setPositiveButton("Save", (dialog, which) -> {
             String newUsername = input.getText().toString().trim();
-            if (!newUsername.isEmpty()) {
-                mUserRef.child("username").setValue(newUsername);
+
+            if (newUsername.isEmpty()) {
+                Toast.makeText(this, "Username cannot be empty.",
+                        Toast.LENGTH_SHORT).show();
+                return;
             }
+
+            if (mUserRef == null) return;
+
+            // Confirm the change through Firebase before showing success.
+            mUserRef.child("username").setValue(newUsername)
+                    .addOnSuccessListener(aVoid ->
+                            Toast.makeText(this, "Username updated!",
+                                    Toast.LENGTH_SHORT).show())
+                    .addOnFailureListener(error -> {
+                        Log.e(TAG, "Could not update username", error);
+                        Toast.makeText(this, "Could not update username.",
+                                Toast.LENGTH_LONG).show();
+                    });
         });
         builder.setNegativeButton("Cancel", (dialog, which) -> dialog.cancel());
 
@@ -192,7 +232,11 @@ public class ProfileActivity extends AppCompatActivity {
                 }
             }
             @Override
-            public void onCancelled(@NonNull DatabaseError error) {}
+            public void onCancelled(@NonNull DatabaseError error) {
+                Log.e(TAG, "Profile listener cancelled: " + error.getMessage());
+                Toast.makeText(ProfileActivity.this, "Could not load profile.",
+                        Toast.LENGTH_LONG).show();
+            }
         };
 
         mUserRef.addValueEventListener(userProfileListener);
@@ -234,7 +278,12 @@ public class ProfileActivity extends AppCompatActivity {
                 updateAwards(areaKm2, distKm);
             }
             @Override
-            public void onCancelled(@NonNull DatabaseError error) {}
+            public void onCancelled(@NonNull DatabaseError error) {
+                Log.e(TAG, "Territory statistics listener cancelled: "
+                        + error.getMessage());
+                Toast.makeText(ProfileActivity.this, "Could not load territory statistics.",
+                        Toast.LENGTH_LONG).show();
+            }
         };
 
         mTerritoryRef.addValueEventListener(territoryStatsListener);
@@ -245,22 +294,42 @@ public class ProfileActivity extends AppCompatActivity {
         super.onStop();
         if (mUserRef != null && userProfileListener != null) {
             mUserRef.removeEventListener(userProfileListener);
+            userProfileListener = null;
         }
         if (mTerritoryRef != null && territoryStatsListener != null) {
             mTerritoryRef.removeEventListener(territoryStatsListener);
+            territoryStatsListener = null;
         }
     }
 
     private void updateAwards(double areaKm2, double distKm) {
-        String greenHex = "#4CAF50";
-        if (distKm >= 0.5) unlockAward(cardNovice, iconNovice, greenHex);
-        if (areaKm2 >= 0.005) unlockAward(cardExplorer, iconExplorer, greenHex);
-        if (distKm >= 5.0) unlockAward(cardMaster, iconMaster, greenHex);
+        // Recalculate every award on each statistics update.
+        setAwardState(cardNovice, iconNovice, distKm >= 0.5);
+        setAwardState(cardExplorer, iconExplorer, areaKm2 >= 0.005);
+        setAwardState(cardMaster, iconMaster, distKm >= 5.0);
     }
 
-    private void unlockAward(MaterialCardView card, android.widget.ImageView icon, String colorHex) {
-        card.setStrokeColor(android.graphics.Color.parseColor(colorHex));
-        icon.setColorFilter(android.graphics.Color.parseColor(colorHex));
-        card.setCardBackgroundColor(android.graphics.Color.parseColor("#1E1E1E"));
+    private void setAwardState(
+            MaterialCardView card,
+            android.widget.ImageView icon,
+            boolean unlocked) {
+
+        if (card == null || icon == null) return;
+
+        // Keep the existing dark card background for both states.
+        card.setCardBackgroundColor(
+                android.graphics.Color.parseColor("#1E1E1E"));
+
+        if (unlocked) {
+            int green = android.graphics.Color.parseColor("#4CAF50");
+            card.setStrokeColor(green);
+            icon.setColorFilter(green);
+        } else {
+            // Restore the original subtle locked appearance from the XML.
+            int lockedBorder = android.graphics.Color.parseColor("#1AFFFFFF");
+            int grey = android.graphics.Color.parseColor("#8E8E93");
+            card.setStrokeColor(lockedBorder);
+            icon.setColorFilter(grey);
+        }
     }
 }
