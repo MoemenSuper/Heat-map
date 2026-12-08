@@ -2,6 +2,7 @@
 <androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/map_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/dark_background"
@@ -17,6 +18,21 @@
     app:layout_constraintEnd_toEndOf="parent"
     app:layout_constraintStart_toStartOf="parent"
     app:layout_constraintTop_toTopOf="parent" />
+
+    <!-- Edge Glow Overlay for Run Effect -->
+    <com.example.heat_map_java_test_ux.RunEdgeGlowView
+        android:id="@+id/edge_glow_overlay"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:clickable="false"
+        android:visibility="gone"
+        android:focusable="false"
+        android:importantForAccessibility="no"
+        android:elevation="20dp"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
 
     <!-- Left Side Controls (Profile and Leaderboard) -->
     <LinearLayout
@@ -115,8 +131,8 @@
                     android:inputType="text"
                     android:padding="0dp"
                     android:singleLine="true"
-                    android:textColor="#1E1E1E"
-                    android:textColorHint="#881E1E1E"
+                    android:textColor="@color/white"
+                    android:textColorHint="#99FFFFFF"
                     android:textSize="14sp"
                     android:visibility="gone" />
 
@@ -126,7 +142,7 @@
                     android:layout_height="20dp"
                     android:contentDescription="@string/map_search_icon_desc"
                     android:src="@android:drawable/ic_menu_search"
-                    app:tint="#1E1E1E" />
+                    app:tint="@color/heat_orange" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
@@ -147,7 +163,7 @@
                 android:layout_height="match_parent"
                 android:padding="12dp"
                 android:src="@android:drawable/ic_menu_mylocation"
-                app:tint="#1E1E1E" />
+                app:tint="@color/heat_orange" />
         </com.google.android.material.card.MaterialCardView>
     </LinearLayout>
 
@@ -209,15 +225,15 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="TERRITORY"
+                    android:text="STEPS"
                     android:textColor="@color/text_secondary"
                     android:textSize="10sp"
                     android:textStyle="bold" />
                 <TextView
-                    android:id="@+id/chip_area"
+                    android:id="@+id/chip_steps"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="0 pts"
+                    android:text="0"
                     android:textColor="@color/white"
                     android:textSize="18sp"
                     android:textStyle="bold" />
@@ -237,17 +253,17 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="STATUS"
+                    android:text="TERRITORY"
                     android:textColor="@color/text_secondary"
                     android:textSize="10sp"
                     android:textStyle="bold" />
                 <TextView
-                    android:id="@+id/chip_mode"
+                    android:id="@+id/chip_area"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Preview"
-                    android:textColor="@color/heat_orange"
-                    android:textSize="16sp"
+                    android:text="0.000 km²"
+                    android:textColor="@color/white"
+                    android:textSize="18sp"
                     android:textStyle="bold" />
             </LinearLayout>
         </LinearLayout>
@@ -259,7 +275,7 @@
             android:layout_marginTop="24dp"
             android:background="@drawable/map_primary_button"
             app:backgroundTint="@null"
-            android:text="START SESSION"
+            android:text="@string/start_run"
             android:textAllCaps="true"
             android:textColor="@color/white"
             android:textSize="18sp"

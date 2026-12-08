@@ -35,25 +35,22 @@ import android.widget.FrameLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.activity.EdgeToEdge;
 import androidx.annotation.NonNull;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 
 import com.google.android.gms.location.FusedLocationProviderClient;
 import com.google.android.gms.location.LocationServices;
 import com.google.android.gms.location.Priority;
-import com.google.android.gms.maps.CameraUpdateFactory;
-import com.google.android.gms.maps.GoogleMap;
-import com.google.android.gms.maps.model.MapStyleOptions;
-import com.google.android.gms.maps.OnMapReadyCallback;
-import com.google.android.gms.maps.SupportMapFragment;
 import com.google.android.gms.maps.model.LatLng;
-import com.google.android.gms.maps.model.LatLngBounds;
-import com.google.android.gms.maps.model.Polyline;
-import com.google.android.gms.maps.model.PolylineOptions;
 import com.google.android.gms.tasks.CancellationTokenSource;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
@@ -61,7 +58,6 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Locale;
@@ -72,8 +68,6 @@ import java.util.TreeMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-import com.google.android.gms.maps.model.Polygon;
-import com.google.android.gms.maps.model.PolygonOptions;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
 import com.google.firebase.database.ChildEventListener;
@@ -110,13 +104,14 @@ import org.maplibre.android.style.layers.FillLayer;
 import org.maplibre.android.style.layers.LineLayer;
 import org.maplibre.android.style.sources.GeoJsonSource;
 
-public class MapActivity extends AppCompatActivity implements OnMapReadyCallback {
+public class MapActivity extends AppCompatActivity {
 
     private static final String TAG = "MapActivity";
     private static final int LOCATION_PERMISSION_REQUEST_CODE = 1;
+    private static final int ACTIVITY_RECOGNITION_PERMISSION_REQUEST_CODE = 2;
     private static final String CHANNEL_ID_LAND = "land_takeover_channel";
     private static final float DEFAULT_ZOOM = 16f;
-    private static final float PLACE_SEARCH_ZOOM = 10.5f;
+    private static final float PLACE_SEARCH_ZOOM = 12.6f;
     private static final float MAX_LOCATION_ACCURACY_METERS = 35f;
     private static final double MIN_SIGNIFICANT_LAND_LOSS_M2 = 100.0;
     private static final double VIEWPORT_RENDER_PADDING_DEGREES = 0.35;
@@ -127,7 +122,6 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
     private static final int PLACE_SEARCH_MAX_RESULTS = 6;
     private static final long PLACE_SEARCH_DEBOUNCE_MS = 350L;
 
-    private GoogleMap mMap;
     // MapLibre view and map instance; Google Maps references remain temporarily.
     private MapView mapView;
     private MapLibreMap mapLibreMap;
@@ -154,7 +148,7 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
     private boolean sessionRunning = false;
     private boolean followUserCamera = true;
 
-    private TextView chipMode;
+    private TextView chipSteps;
     private TextView chipDistance;
     private TextView chipArea;
     private MaterialButton sessionButton;
@@ -164,6 +158,8 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
     private MaterialCardView placeSearchCard;
     private android.widget.ImageView searchIconTrigger;
 
+    private RunEdgeGlowView edgeGlowOverlay;
+
     private final List<LatLng> trackedPath = new ArrayList<>();
     private final List<PlaceSuggestion> placeSuggestions = new ArrayList<>();
 
@@ -172,12 +168,12 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
     private final Handler placeSearchHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService geocodeExecutor = Executors.newSingleThreadExecutor();
     private Runnable pendingSearchRunnable;
-    private Runnable pendingTerritoryRedrawRunnable;
     private int latestPlaceQueryToken = 0;
     private boolean suppressPlaceSearchWatcher = false;
     private long lastPolylineUiUpdateMs = 0L;
     private long lastCameraUiUpdateMs = 0L;
 
+    private int currentSessionSteps = 0;
     private TrackingService trackingService;
 
     // Tracks whether this Activity has requested a service binding.
@@ -191,7 +187,6 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
     private boolean sessionInvalidatedByAntiCheat = false;
     private String antiCheatReason = null;
 
-    // Firebase Listeners (for Issue 7 - Memory Leak Fix)
     private ValueEventListener usersListener;
     private ValueEventListener territoriesListener;
     private ValueEventListener userColorListener;
@@ -217,6 +212,16 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
                 }
 
                 @Override
+                public void onStepsUpdate(int steps) {
+                    currentSessionSteps = steps;
+                    runOnUiThread(() -> {
+                        if (chipSteps != null) {
+                            chipSteps.setText(String.valueOf(steps));
+                        }
+                    });
+                }
+
+                @Override
                 public void onCheatingDetected(String reason) {
                     runOnUiThread(() -> {
                         sessionInvalidatedByAntiCheat = true;
@@ -234,9 +239,6 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
             trackingService = null;
         }
     };
-
-    private Polygon claimedAreaPolygon = null;
-    private final List<Polygon> remotePolygons = new ArrayList<>();
     private static final float CLOSE_PATH_RADIUS_METERS = 50f;
 
     private final GeometryFactory geometryFactory = new GeometryFactory();
@@ -244,7 +246,7 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
     private final Map<String, String> userNames = new HashMap<>();
     private final Map<String, Double> myTerritoryAreas = new HashMap<>();
     private DataSnapshot lastTerritoriesSnapshot;
-    private String currentUserColor = "#FF5A1F"; // Added to track user color for redraws
+    private String currentUserColor = "#FF5A1F";
     private String lastRenderedTerritoryFingerprint = "";
 
     private static class PlaceSuggestion {
@@ -272,6 +274,8 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
         createLandTakeoverNotificationChannel();
         loadingOverlay = findViewById(R.id.loading_overlay);
         loadingOverlay.setVisibility(View.VISIBLE);
+        edgeGlowOverlay = findViewById(R.id.edge_glow_overlay);
+        if (edgeGlowOverlay != null) edgeGlowOverlay.setVisibility(View.GONE);
 
         mAuth = FirebaseAuth.getInstance();
         FirebaseUser currentUser = mAuth.getCurrentUser();
@@ -292,6 +296,10 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this);
         setupPreviewControls();
         setupPlaceSearchControl();
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            checkActivityRecognitionPermission();
+        }
 
         // Load the OpenFreeMap style once the native map is ready.
         mapView.getMapAsync(map -> {
@@ -705,28 +713,7 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
         );
     }
 
-    @Override
-    public void onMapReady(@NonNull GoogleMap googleMap) {
-        mMap = googleMap;
-        applyMapStyle();
-        enableMyLocation();
 
-        // Disable the default compass UI
-        mMap.getUiSettings().setCompassEnabled(false);
-
-        setupTrackingPathOverlay();
-        loadInitialData();
-        setupTerritoryWatchdog();
-
-                        // Request location after MapLibre is ready.
-                        enableMyLocation();
-
-        mMap.setOnMapClickListener(latLng -> {
-            if (placeSearchInput.getVisibility() == View.VISIBLE) {
-                collapseSearchBar();
-            }
-        });
-    }
 
     private void initializeTerritoryLayers(@NonNull Style style) {
         // Start with an empty GeoJSON FeatureCollection.
@@ -1116,6 +1103,55 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
         super.onPause();
     }
 
+    private String buildTerritoryFingerprint(DataSnapshot snapshot) {
+        StringBuilder fingerprint = new StringBuilder();
+
+        TreeMap<String, String> sortedColors = new TreeMap<>(userColors);
+        for (Map.Entry<String, String> entry : sortedColors.entrySet()) {
+            fingerprint.append("c:")
+                    .append(entry.getKey())
+                    .append('=')
+                    .append(entry.getValue())
+                    .append(';');
+        }
+
+        for (DataSnapshot ds : snapshot.getChildren()) {
+            String key = ds.getKey() == null ? "no-key" : ds.getKey();
+            Territory territory = ds.getValue(Territory.class);
+
+            fingerprint.append("t:")
+                    .append(key)
+                    .append('|');
+
+            if (territory == null) {
+                fingerprint.append("null;");
+                continue;
+            }
+
+            fingerprint.append(territory.userId == null ? "no-user" : territory.userId)
+                    .append('|')
+                    .append(territory.timestamp)
+                    .append('|')
+                    .append(Math.round(territory.area * 10d))
+                    .append('|');
+
+            if (territory.points == null) {
+                fingerprint.append("no-points;");
+                continue;
+            }
+
+            fingerprint.append(territory.points.size()).append('|');
+            for (Territory.MyLatLng point : territory.points) {
+                long lat = Math.round(point.latitude * 1_000_000d);
+                long lng = Math.round(point.longitude * 1_000_000d);
+                fingerprint.append(lat).append(',').append(lng).append(';');
+            }
+            fingerprint.append('|');
+        }
+
+        return fingerprint.toString();
+    }
+
     @Override
     protected void onStart() {
         super.onStart();
@@ -1176,7 +1212,7 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
     }
 
     private void setupPreviewControls() {
-        chipMode = findViewById(R.id.chip_mode);
+        chipSteps = findViewById(R.id.chip_steps);
         chipDistance = findViewById(R.id.chip_distance);
         chipArea = findViewById(R.id.chip_area);
         sessionButton = findViewById(R.id.session_button);
@@ -1293,13 +1329,7 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
             Log.e(TAG, "Could not update tracking path GeoJSON", e);
         }
     }
-    private void applyMapStyle() {
-        try {
-            mMap.setMapStyle(MapStyleOptions.loadRawResourceStyle(this, R.raw.map_style_heatmap));
-        } catch (Exception e) {
-            Log.w(TAG, "Map style failed", e);
-        }
-    }
+
 
     // Activate MapLibre's native blue location indicator after permission is granted.
     @SuppressLint("MissingPermission")
@@ -1352,6 +1382,7 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
         if (hasFine || hasCoarse) {
             enableMapLibreLocationIndicator();
             centerMapOnCurrentLocation();
+            checkActivityRecognitionPermission();
         } else {
             ActivityCompat.requestPermissions(this,
                     new String[] {
@@ -1359,6 +1390,17 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
                             Manifest.permission.ACCESS_COARSE_LOCATION
                     },
                     LOCATION_PERMISSION_REQUEST_CODE);
+        }
+    }
+
+    private void checkActivityRecognitionPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACTIVITY_RECOGNITION)
+                    != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(this,
+                        new String[]{Manifest.permission.ACTIVITY_RECOGNITION},
+                        ACTIVITY_RECOGNITION_PERMISSION_REQUEST_CODE);
+            }
         }
     }
 
@@ -1404,6 +1446,7 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
 
         trackedPath.clear();
         totalDistanceMeters = 0f;
+        currentSessionSteps = 0;
         lastAcceptedLocation = null;
         lastPolylineUiUpdateMs = 0L;
 
@@ -1411,7 +1454,7 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
         refreshActivePathPolyline();
 
         sessionButton.setText("STOP SESSION");
-        chipMode.setText("Tracking");
+
 
         Intent serviceIntent = new Intent(this, TrackingService.class);
         ContextCompat.startForegroundService(this, serviceIntent);
@@ -1432,7 +1475,7 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
         stopService(serviceIntent);
 
         sessionButton.setText("START SESSION");
-        chipMode.setText("Preview");
+
 
         // sessionRunning is false, so this clears the MapLibre tracking line.
         refreshActivePathPolyline();
@@ -1440,6 +1483,7 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
         if (sessionInvalidatedByAntiCheat) {
             trackedPath.clear();
             totalDistanceMeters = 0f;
+            currentSessionSteps = 0;
             lastAcceptedLocation = null;
             updateTrackingStats();
 
@@ -1456,23 +1500,58 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
             antiCheatReason = null;
             return;
         }
-
+        float sessionDistKm = totalDistanceMeters / 1000f;
+        int sessionSteps = currentSessionSteps;
+        double sessionAreaKm2 = 0;
         if (isPathClosed()) {
             // Calculate area without drawing a temporary polygon - Firebase will render the
             // actual territory
             double area = SphericalUtil.computeArea(trackedPath);
+            sessionAreaKm2 = area / 1000000.0;
             if (area < 1000000.0) {
                 chipArea.setText(String.format(Locale.US, "%.0f m²", area));
             } else {
                 chipArea.setText(String.format(Locale.US, "%.1f km²", area / 1000000.0));
             }
-            handleTerritoryClaim(area);
+            handleTerritoryClaim(area, trackedPath);
             updateUserDistanceStat();
         } else {
             Toast.makeText(this, "Path not closed. Move closer to start.", Toast.LENGTH_LONG).show();
         }
+        updateUserStats();
+        showSessionSummary(sessionDistKm, sessionSteps, sessionAreaKm2);
+        trackedPath.clear();
+        totalDistanceMeters = 0f;
+        currentSessionSteps = 0;
+        lastAcceptedLocation = null;
+        updateTrackingStats();
     }
 
+    // Display the completed session's distance, steps, and territory area.
+    private void showSessionSummary(float distanceKm, int steps, double areaKm2) {
+        View dialogView = getLayoutInflater().inflate(R.layout.dialog_session_summary, null);
+
+        TextView tvDistance = dialogView.findViewById(R.id.summary_distance);
+        TextView tvSteps = dialogView.findViewById(R.id.summary_steps);
+        TextView tvArea = dialogView.findViewById(R.id.summary_area);
+        MaterialButton closeBtn = dialogView.findViewById(R.id.summary_close_button);
+
+        tvDistance.setText(String.format(Locale.US, "%.2f km", distanceKm));
+        tvSteps.setText(String.valueOf(steps));
+        tvArea.setText(String.format(Locale.US, "%.3f km²", areaKm2));
+
+        AlertDialog dialog = new MaterialAlertDialogBuilder(this)
+                .setView(dialogView)
+                .setCancelable(false)
+                .create();
+
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+        }
+
+        closeBtn.setOnClickListener(v -> dialog.dismiss());
+        dialog.show();
+    }
     private void updateUserDistanceStat() {
         mUserRef.child("totalDistanceWalked").get().addOnSuccessListener(snapshot -> {
             double current = 0;
@@ -1485,13 +1564,22 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
         });
     }
 
-    private void handleTerritoryClaim(double area) {
+    private void updateUserStats() {
+        if (totalDistanceMeters <= 0 && currentSessionSteps <= 0) return;
+
+        Map<String, Object> updates = new HashMap<>();
+        updates.put("totalDistanceWalked", ServerValue.increment(totalDistanceMeters));
+        updates.put("totalSteps", ServerValue.increment(currentSessionSteps));
+        mUserRef.updateChildren(updates);
+    }
+
+    private void handleTerritoryClaim(double area, List<LatLng> sessionPath) {
         FirebaseUser currentUser = mAuth.getCurrentUser();
         if (currentUser == null)
             return;
 
         // Freeze the completed path before starting the asynchronous Firebase read.
-        List<LatLng> claimPath = new ArrayList<>(trackedPath);
+        List<LatLng> claimPath = new ArrayList<>(sessionPath);
 
         if (claimPath.size() < 3 || claimPath.contains(null)) {
             Toast.makeText(this, "Invalid territory path. Claim canceled.", Toast.LENGTH_LONG).show();
@@ -1615,7 +1703,6 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
 
                 // Handle what remains for the victim
                 if (remaining.isEmpty() || remaining.getArea() < 1e-10) {
-                    // Victim's territory completely consumed
                     ref.removeValue();
                 } else {
                     // Victim loses some territory
@@ -1996,7 +2083,10 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
 
     private void updateTrackingStats() {
         chipDistance.setText(String.format(Locale.US, "%.2f km", totalDistanceMeters / 1000f));
-        chipArea.setText(String.format(Locale.US, "%d pts", trackedPath.size()));
+        chipArea.setText(String.format(Locale.US, "%.3f km²", SphericalUtil.computeArea(trackedPath) / 1000000.0));
+        if (!sessionRunning) {
+            chipSteps.setText("0");
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -2058,27 +2148,7 @@ public class MapActivity extends AppCompatActivity implements OnMapReadyCallback
                 trackedPath.get(trackedPath.size() - 1)) <= CLOSE_PATH_RADIUS_METERS;
     }
 
-    private double drawClaimedAreaPolygon() {
-        if (claimedAreaPolygon != null)
-            claimedAreaPolygon.remove();
 
-        mUserRef.child("territoryColor").get().addOnSuccessListener(snapshot -> {
-            String color = "#FF5A1F";
-            if (snapshot.exists())
-                color = snapshot.getValue(String.class);
-            int stroke = Color.parseColor(color);
-            int fill = Color.argb(120, Color.red(stroke), Color.green(stroke), Color.blue(stroke));
-
-            // Claimed area polygon rendered at z-index 1, consistent with other territories
-            // This prevents visual overlap while the subtraction logic processes in the
-            // background
-            claimedAreaPolygon = mMap.addPolygon(new PolygonOptions().addAll(trackedPath)
-                    .strokeColor(stroke).strokeWidth(8f)
-                    .fillColor(fill).zIndex(1f));
-        });
-
-        return SphericalUtil.computeArea(trackedPath);
-    }
 
     @Override
     public void onRequestPermissionsResult(int rc, @NonNull String[] p, @NonNull int[] g) {

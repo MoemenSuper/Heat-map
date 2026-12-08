@@ -54,10 +54,10 @@ public class ProfileActivity extends AppCompatActivity {
         setContentView(R.layout.activity_profile);
 
         mAuth = FirebaseAuth.getInstance();
-        
+
         String userId = getIntent().getStringExtra("USER_ID");
         boolean isOtherProfile = userId != null;
-        
+
         FirebaseUser currentUser = mAuth.getCurrentUser();
         if (currentUser == null) {
             finish();
@@ -78,11 +78,11 @@ public class ProfileActivity extends AppCompatActivity {
         usernameText = findViewById(R.id.username_text);
         areaStat = findViewById(R.id.stat_area_value);
         distanceStat = findViewById(R.id.stat_distance_value);
-        
+
         cardNovice = findViewById(R.id.award_novice_card);
         cardExplorer = findViewById(R.id.award_explorer_card);
         cardMaster = findViewById(R.id.award_master_card);
-        
+
         iconNovice = findViewById(R.id.award_novice_icon);
         iconExplorer = findViewById(R.id.award_explorer_icon);
         iconMaster = findViewById(R.id.award_master_icon);
@@ -95,7 +95,7 @@ public class ProfileActivity extends AppCompatActivity {
                 toolbarTitle.setText("Member Profile");
             }
         }
-        
+
         View usernameContainer = findViewById(R.id.username_container);
         if (isOtherProfile) {
             usernameContainer.setOnClickListener(null);
@@ -231,12 +231,14 @@ public class ProfileActivity extends AppCompatActivity {
                     }
                 }
             }
+
             @Override
             public void onCancelled(@NonNull DatabaseError error) {
                 Log.e(TAG, "Profile listener cancelled: " + error.getMessage());
                 Toast.makeText(ProfileActivity.this, "Could not load profile.",
                         Toast.LENGTH_LONG).show();
             }
+
         };
 
         mUserRef.addValueEventListener(userProfileListener);
@@ -246,6 +248,8 @@ public class ProfileActivity extends AppCompatActivity {
         if (territoryStatsListener != null) {
             mTerritoryRef.removeEventListener(territoryStatsListener);
         }
+
+        TextView stepsStat = findViewById(R.id.stat_steps_value);
 
         territoryStatsListener = new ValueEventListener() {
             @Override
@@ -264,17 +268,26 @@ public class ProfileActivity extends AppCompatActivity {
                         }
                     }
                 }
-                
+
                 double areaKm2 = totalAreaM2 / 1_000_000.0;
                 double distKm = totalDistanceMeters / 1000.0;
-                
-                if (totalAreaM2 < 1_000_000.0) {
-                    areaStat.setText(String.format(Locale.US, "%.0f m²", totalAreaM2));
-                } else {
-                    areaStat.setText(String.format(Locale.US, "%.1f km²", areaKm2));
-                }
-                
+
+                // Always display in km² to save space and for better readability as the territory grows
+                areaStat.setText(String.format(Locale.US, "%.3f km²", areaKm2));
+
                 distanceStat.setText(String.format(Locale.US, "%.1f km", distKm));
+
+                // Load steps from user profile instead of territories
+                mUserRef.child("totalSteps").get().addOnSuccessListener(userSnapshot -> {
+                    long steps = 0;
+                    if (userSnapshot.exists()) {
+                        Object val = userSnapshot.getValue();
+                        if (val instanceof Long) steps = (Long) val;
+                        else if (val instanceof Double) steps = ((Double) val).longValue();
+                    }
+                    if (stepsStat != null) stepsStat.setText(String.valueOf(steps));
+                });
+
                 updateAwards(areaKm2, distKm);
             }
             @Override

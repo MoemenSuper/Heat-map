@@ -8,6 +8,10 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
 import android.location.Location;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.os.Binder;
 import android.os.Build;
 import android.os.HandlerThread;
@@ -33,7 +37,7 @@ import java.util.Collections;
 import java.util.Deque;
 import java.util.List;
 
-public class TrackingService extends Service {
+public class TrackingService extends Service implements SensorEventListener {
     private static final String TAG = "TrackingService";
     private static final String CHANNEL_ID = "TrackingServiceChannel";
     private static final int NOTIFICATION_ID = 12345;
@@ -55,6 +59,11 @@ public class TrackingService extends Service {
     private static final float MIN_SESSION_DISTANCE_FOR_BLOCK_M = 180f;
 
     private FusedLocationProviderClient fusedLocationClient;
+    private SensorManager sensorManager;
+    private Sensor stepSensor;
+    private int startSteps = -1;
+    private int currentSessionSteps = 0;
+    private volatile boolean stepTrackingActive = false;
 
     private HandlerThread locationThread;
     private Handler locationHandler;
@@ -81,6 +90,7 @@ public class TrackingService extends Service {
 
     public interface LocationUpdateListener {
         void onLocationUpdate(Location location);
+        void onStepsUpdate(int steps);
 
         void onCheatingDetected(String reason);
     }
@@ -100,6 +110,9 @@ public class TrackingService extends Service {
         super.onCreate();
 
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this);
+        sensorManager = (SensorManager) getSystemService(SENSOR_SERVICE);
+        stepSensor = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER);
+
         createNotificationChannel();
 
         // Initialize detection state before any location callback can run.
@@ -381,6 +394,20 @@ public class TrackingService extends Service {
             return;
         }
 
+        // Sensor callbacks and their session baseline are owned by the main thread.
+        mainHandler.post(() -> {
+            if (generation != sessionGeneration.get()) return;
+
+            startSteps = -1;
+            currentSessionSteps = 0;
+            stepTrackingActive = true;
+
+            if (sensorManager != null && stepSensor != null) {
+                sensorManager.registerListener(
+                        this, stepSensor, SensorManager.SENSOR_DELAY_UI, mainHandler);
+            }
+        });
+
         LocationRequest locationRequest = new LocationRequest.Builder(
                 Priority.PRIORITY_HIGH_ACCURACY, 2000L)
                 .setMinUpdateDistanceMeters(2f)
@@ -450,6 +477,15 @@ public class TrackingService extends Service {
     // Invalidates the current session immediately, then removes its GPS callback.
     private void stopLocationUpdates() {
         sessionGeneration.incrementAndGet();
+        stepTrackingActive = false;
+
+        if (mainHandler != null) {
+            mainHandler.post(() -> {
+                if (sensorManager != null) {
+                    sensorManager.unregisterListener(this);
+                }
+            });
+        }
 
         if (locationHandler != null) {
             locationHandler.post(this::removeLocationUpdatesOnHandler);
@@ -487,6 +523,24 @@ public class TrackingService extends Service {
                 manager.createNotificationChannel(serviceChannel);
             }
         }
+    }
+
+    @Override
+    public void onSensorChanged(SensorEvent event) {
+        if (stepTrackingActive && event.sensor.getType() == Sensor.TYPE_STEP_COUNTER) {
+            int totalSteps = (int) event.values[0];
+            if (startSteps < 0) {
+                startSteps = totalSteps;
+            }
+            currentSessionSteps = totalSteps - startSteps;
+            if (listener != null) {
+                listener.onStepsUpdate(currentSessionSteps);
+            }
+        }
+    }
+
+    @Override
+    public void onAccuracyChanged(Sensor sensor, int accuracy) {
     }
 
     @Nullable

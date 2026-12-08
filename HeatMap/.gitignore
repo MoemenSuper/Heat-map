@@ -27,3 +27,6 @@ local.properties
 /backups/
 /ui-backups/
 /ui_patch_backups/
+/app/google-services.json
+
+.idea/

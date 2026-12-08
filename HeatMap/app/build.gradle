@@ -1,6 +1,25 @@
+import java.util.Properties
+
 plugins {
     id 'com.android.application'
-    id 'com.google.gms.google-services'
+}
+
+// Apply Firebase configuration only when the developer supplies the local file.
+if (file("google-services.json").exists()) {
+    apply plugin: 'com.google.gms.google-services'
+}
+
+def localProperties = new Properties()
+def localPropertiesFile = rootProject.file("local.properties")
+if (localPropertiesFile.exists()) {
+    localPropertiesFile.withInputStream { stream ->
+        localProperties.load(stream)
+    }
+}
+
+def mapsApiKey = localProperties.getProperty("MAPS_API_KEY") ?: System.getenv("MAPS_API_KEY") ?: ""
+if (!mapsApiKey) {
+    logger.warn("MAPS_API_KEY is not configured. Add it to local.properties or your environment variables.")
 }
 
 android {
@@ -11,8 +30,9 @@ android {
         applicationId "com.example.heat_map_java_test_ux"
         minSdk 24
         targetSdk 36
-        versionCode 1
-        versionName "1.0"
+        versionCode 2
+        versionName "1.1"
+        manifestPlaceholders = [MAPS_API_KEY: mapsApiKey]
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }

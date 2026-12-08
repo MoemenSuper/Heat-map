@@ -1,15 +1,14 @@
 package com.example.heat_map_java_test_ux;
 
 import android.animation.ValueAnimator;
+import android.content.res.ColorStateList;
 import android.content.Intent;
 import android.graphics.Color;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
-import android.view.animation.DecelerateInterpolator;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.LinearLayout;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
@@ -38,13 +37,10 @@ import com.google.maps.android.SphericalUtil;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collections;
-import java.util.Comparator;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
+import java.util.HashMap;
+import java.util.Locale;
 
 public class LeaderboardActivity extends AppCompatActivity {
 
@@ -67,25 +63,6 @@ public class LeaderboardActivity extends AppCompatActivity {
         }
     }
 
-    private static class BestSession {
-        double surface;
-        long timestamp;
-    }
-
-    private static class GhostSnapshot {
-        double recordSurface;
-        long recordWeekStartMs;
-        double currentWeekSurface;
-    }
-
-    private static class TerritoryProgressItem {
-        String zoneName;
-        int zoneColor;
-        double surfaceBefore;
-        double surfaceAfter;
-        double maxEver;
-    }
-
     private LeaderboardAdapter adapter;
     private final List<User> userList = new ArrayList<>();
     private DatabaseReference usersRef;
@@ -101,19 +78,22 @@ public class LeaderboardActivity extends AppCompatActivity {
 
     private FirebaseAuth auth;
     private String currentUserId;
+    private String currentUserEmail;
     private String currentUserColorHex = "#FF5A1F";
 
     private ProgressBar progressBar;
-    private boolean sortByTerritory = true;
+    private int selectedTabIndex = 0;
     private boolean isMesStatsTab = false;
 
     private View mesStatsScroll;
     private RecyclerView leaderboardRecycler;
     private MaterialButtonToggleGroup periodToggleGroup;
-    private MaterialButton periodThisMonthButton;
-    private MaterialButton periodLastMonthButton;
-    private MaterialButton periodThreeMonthsButton;
-    private MaterialButton periodAllTimeButton;
+    private MaterialButton periodThisMonthButton, periodLastMonthButton, periodThreeMonthsButton, periodAllTimeButton;
+    private MaterialCardView myRankCard;
+    private MaterialCardView myRankBadge;
+    private TextView myRankNumber;
+    private TextView myRankName;
+    private TextView myRankValue;
 
     private MaterialCardView kpiSurfaceCard;
     private TextView kpiSurfaceValue;
@@ -126,11 +106,14 @@ public class LeaderboardActivity extends AppCompatActivity {
 
     private final List<Territory> myTerritories = new ArrayList<>();
     private StatsPeriod selectedStatsPeriod = StatsPeriod.THIS_MONTH;
+    private int currentUserLeaderboardPosition = RecyclerView.NO_POSITION;
+    private boolean hasUserScrolledLeaderboard = false;
 
     // Podium Views
     private View podiumContainer;
     private View rank1Container, rank2Container, rank3Container;
     private TextView rank1Name, rank2Name, rank3Name;
+    private CelebrationView celebrationView;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -145,8 +128,25 @@ public class LeaderboardActivity extends AppCompatActivity {
         leaderboardRecycler.setLayoutManager(new LinearLayoutManager(this));
         adapter = new LeaderboardAdapter(userList);
         leaderboardRecycler.setAdapter(adapter);
+        leaderboardRecycler.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            @Override
+            public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
+                if (dy != 0) {
+                    hasUserScrolledLeaderboard = true;
+                }
+                updatePinnedMyRankCard();
+            }
+        });
 
         mesStatsScroll = findViewById(R.id.mes_stats_scroll);
+        myRankCard = findViewById(R.id.my_rank_card);
+        myRankBadge = findViewById(R.id.my_rank_badge);
+        myRankNumber = findViewById(R.id.my_rank_number);
+        myRankName = findViewById(R.id.my_rank_name);
+        myRankValue = findViewById(R.id.my_rank_value);
+        if (myRankCard != null) {
+            myRankCard.post(this::ensureMyRankCardOnTop);
+        }
         podiumContainer = findViewById(R.id.podium_container);
         rank1Container = findViewById(R.id.rank1_container);
         rank2Container = findViewById(R.id.rank2_container);
@@ -154,6 +154,7 @@ public class LeaderboardActivity extends AppCompatActivity {
         rank1Name = findViewById(R.id.rank1_name);
         rank2Name = findViewById(R.id.rank2_name);
         rank3Name = findViewById(R.id.rank3_name);
+        celebrationView = findViewById(R.id.celebration_view);
         
         setupMesStatsViews();
 
@@ -162,28 +163,29 @@ public class LeaderboardActivity extends AppCompatActivity {
             @Override
             public void onTabSelected(TabLayout.Tab tab) {
                 int position = tab.getPosition();
-                if (position == 2) {
+                selectedTabIndex = position;
+                if (position == 3) {
                     isMesStatsTab = true;
                     leaderboardRecycler.setVisibility(View.GONE);
                     podiumContainer.setVisibility(View.GONE);
                     mesStatsScroll.setVisibility(View.VISIBLE);
+                    myRankCard.setVisibility(View.GONE);
+                    if (celebrationView != null) celebrationView.stop();
                     refreshMesStatsUi();
                     return;
                 }
 
                 isMesStatsTab = false;
+                hasUserScrolledLeaderboard = false;
                 mesStatsScroll.setVisibility(View.GONE);
                 leaderboardRecycler.setVisibility(View.VISIBLE);
                 podiumContainer.setVisibility(View.VISIBLE);
-                animatePodium(); // Re-animate when switching back to rankings
-
-                sortByTerritory = position == 0;
+                if (celebrationView != null) celebrationView.start();
+                ensureMyRankCardOnTop();
                 sortAndDisplay();
             }
-            @Override
-            public void onTabUnselected(TabLayout.Tab tab) {}
-            @Override
-            public void onTabReselected(TabLayout.Tab tab) {}
+            @Override public void onTabUnselected(TabLayout.Tab tab) {}
+            @Override public void onTabReselected(TabLayout.Tab tab) {}
         });
 
         String dbUrl = "https://heatmap-48e81-default-rtdb.europe-west1.firebasedatabase.app/";
@@ -194,9 +196,11 @@ public class LeaderboardActivity extends AppCompatActivity {
         FirebaseUser currentUser = auth.getCurrentUser();
         if (currentUser != null) {
             currentUserId = currentUser.getUid();
+            currentUserEmail = currentUser.getEmail();
             currentUserRef = usersRef.child(currentUserId);
             myTerritoriesQuery = territoriesRef.orderByChild("userId").equalTo(currentUserId);
         }
+
 
         animatePodium();
     }
@@ -238,6 +242,7 @@ public class LeaderboardActivity extends AppCompatActivity {
                 .setStartDelay(400)
                 .setInterpolator(new DecelerateInterpolator())
                 .start();
+
     }
 
     @Override
@@ -249,6 +254,23 @@ public class LeaderboardActivity extends AppCompatActivity {
         usersListener = null;
         if (currentUserRef != null && userColorListener != null) currentUserRef.child("territoryColor").removeEventListener(userColorListener);
         if (myTerritoriesQuery != null && territoriesListener != null) myTerritoriesQuery.removeEventListener(territoriesListener);
+        if (celebrationView != null) celebrationView.stop();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (celebrationView != null && !isMesStatsTab) {
+            celebrationView.start();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (celebrationView != null) {
+            celebrationView.stop();
+        }
     }
 
     @Override
@@ -266,6 +288,11 @@ public class LeaderboardActivity extends AppCompatActivity {
         periodThreeMonthsButton = findViewById(R.id.period_three_months);
         periodAllTimeButton = findViewById(R.id.period_all_time);
 
+        periodThisMonthButton.setCheckable(true);
+        periodLastMonthButton.setCheckable(true);
+        periodThreeMonthsButton.setCheckable(true);
+        periodAllTimeButton.setCheckable(true);
+
         kpiSurfaceCard = findViewById(R.id.kpi_surface_card);
         kpiSurfaceValue = findViewById(R.id.kpi_surface_value);
         kpiSurfaceProgress = findViewById(R.id.kpi_surface_progress);
@@ -276,11 +303,33 @@ public class LeaderboardActivity extends AppCompatActivity {
         weeklyChartView = findViewById(R.id.mes_chart);
 
         periodToggleGroup.check(R.id.period_this_month);
+        updatePeriodToggleStyles(R.id.period_this_month);
         periodToggleGroup.addOnButtonCheckedListener((group, checkedId, isChecked) -> {
             if (!isChecked) return;
             selectedStatsPeriod = periodFromButton(checkedId);
+            updatePeriodToggleStyles(checkedId);
             refreshMesStatsUi();
         });
+    }
+
+    private void updatePeriodToggleStyles(int checkedId) {
+        stylePeriodButton(periodThisMonthButton, checkedId == R.id.period_this_month);
+        stylePeriodButton(periodLastMonthButton, checkedId == R.id.period_last_month);
+        stylePeriodButton(periodThreeMonthsButton, checkedId == R.id.period_three_months);
+        stylePeriodButton(periodAllTimeButton, checkedId == R.id.period_all_time);
+    }
+
+    private void stylePeriodButton(MaterialButton button, boolean selected) {
+        int selectedStroke = ContextCompat.getColor(this, R.color.heat_start);
+        int unselectedStroke = ContextCompat.getColor(this, R.color.divider_color);
+        int selectedText = ContextCompat.getColor(this, R.color.white);
+        int unselectedText = ContextCompat.getColor(this, R.color.text_secondary);
+        int selectedBackground = Color.parseColor("#33FF5A1F");
+
+        button.setStrokeColor(ColorStateList.valueOf(selected ? selectedStroke : unselectedStroke));
+        button.setStrokeWidth(selected ? 3 : 2);
+        button.setTextColor(selected ? selectedText : unselectedText);
+        button.setBackgroundTintList(ColorStateList.valueOf(selected ? selectedBackground : Color.TRANSPARENT));
     }
 
     private void attachMesStatsListeners() {
@@ -377,7 +426,12 @@ public class LeaderboardActivity extends AppCompatActivity {
                 for (DataSnapshot data : snapshot.getChildren()) {
                     User user = data.getValue(User.class);
                     if (user != null) {
-                        if (user.userId == null || user.userId.trim().isEmpty()) user.userId = data.getKey();
+                        String dbKey = data.getKey();
+                        if ((user.userId == null || user.userId.trim().isEmpty())
+                                && dbKey != null && !dbKey.trim().isEmpty()) {
+                            // If userId is missing in the payload, fall back to node key.
+                            user.userId = dbKey;
+                        }
                         userList.add(user);
                     }
                 }
@@ -496,23 +550,134 @@ public class LeaderboardActivity extends AppCompatActivity {
     }
 
     private String formatSurface(double areaM2) {
-        if (areaM2 >= 1_000_000d) return String.format(Locale.US, "%.1f km2", areaM2 / 1_000_000d);
-        return String.format(Locale.US, "%.0f m2", areaM2);
+        return String.format(Locale.US, "%.3f km²", areaM2 / 1_000_000.0);
     }
 
     private void sortAndDisplay() {
-        if (sortByTerritory) {
+        if (selectedTabIndex == 0) {
             Collections.sort(userList, (u1, u2) -> Double.compare(u2.totalAreaClaimed, u1.totalAreaClaimed));
-        } else {
+        } else if (selectedTabIndex == 1) {
             Collections.sort(userList, (u1, u2) -> Double.compare(u2.totalDistanceWalked, u1.totalDistanceWalked));
+        } else if (selectedTabIndex == 2) {
+            Collections.sort(userList, (u1, u2) -> Long.compare(u2.totalSteps, u1.totalSteps));
         }
 
-        // Update Podium
         if (userList.size() >= 1) rank1Name.setText(userList.get(0).username); else rank1Name.setText("---");
         if (userList.size() >= 2) rank2Name.setText(userList.get(1).username); else rank2Name.setText("---");
         if (userList.size() >= 3) rank3Name.setText(userList.get(2).username); else rank3Name.setText("---");
 
+        currentUserLeaderboardPosition = findCurrentUserPosition();
+
         adapter.notifyDataSetChanged();
+        leaderboardRecycler.post(this::updatePinnedMyRankCard);
+    }
+
+    private void updatePinnedMyRankCard() {
+        if (myRankCard == null || currentUserId == null || isMesStatsTab || leaderboardRecycler.getVisibility() != View.VISIBLE) {
+            if (myRankCard != null) myRankCard.setVisibility(View.GONE);
+            return;
+        }
+
+        ensureMyRankCardOnTop();
+
+        int currentUserPosition = currentUserLeaderboardPosition;
+        if (currentUserPosition == RecyclerView.NO_POSITION || currentUserPosition >= userList.size()) {
+            currentUserPosition = findCurrentUserPosition();
+            currentUserLeaderboardPosition = currentUserPosition;
+        }
+
+        if (currentUserPosition < 0) {
+            myRankCard.setVisibility(View.GONE);
+            return;
+        }
+
+        User currentUser = userList.get(currentUserPosition);
+        int rankNum = currentUserPosition + 1;
+        myRankNumber.setText(String.valueOf(rankNum));
+        myRankName.setText("You • " + (currentUser.username != null ? currentUser.username : "Anonymous"));
+
+        if (selectedTabIndex == 0) {
+            myRankValue.setText(formatSurface(currentUser.totalAreaClaimed));
+        } else if (selectedTabIndex == 1) {
+            myRankValue.setText(String.format(Locale.US, "%.1f km", currentUser.totalDistanceWalked / 1000.0));
+        } else {
+            myRankValue.setText(String.format(Locale.US, "%,d steps", currentUser.totalSteps));
+        }
+
+        if (rankNum == 1) {
+            myRankBadge.setCardBackgroundColor(Color.parseColor("#FFD700"));
+            myRankNumber.setTextColor(Color.BLACK);
+        } else if (rankNum == 2) {
+            myRankBadge.setCardBackgroundColor(Color.parseColor("#C0C0C0"));
+            myRankNumber.setTextColor(Color.BLACK);
+        } else if (rankNum == 3) {
+            myRankBadge.setCardBackgroundColor(Color.parseColor("#CD7F32"));
+            myRankNumber.setTextColor(Color.BLACK);
+        } else {
+            myRankBadge.setCardBackgroundColor(Color.parseColor("#2A2A2A"));
+            myRankNumber.setTextColor(Color.WHITE);
+        }
+
+        boolean currentUserVisibleInList = isCurrentUserRowAttached(currentUserPosition);
+        boolean shouldShowPinned = !currentUserVisibleInList;
+        myRankCard.setVisibility(shouldShowPinned ? View.VISIBLE : View.GONE);
+    }
+
+    private int findCurrentUserPosition() {
+        if (currentUserId == null && currentUserEmail == null) return RecyclerView.NO_POSITION;
+
+        for (int i = 0; i < userList.size(); i++) {
+            User user = userList.get(i);
+            if (isCurrentUserRecord(user)) {
+                return i;
+            }
+        }
+        return RecyclerView.NO_POSITION;
+    }
+
+    private boolean isCurrentUserRowAttached(int position) {
+        if (position == RecyclerView.NO_POSITION) return false;
+        RecyclerView.ViewHolder holder = leaderboardRecycler.findViewHolderForAdapterPosition(position);
+        if (holder == null) return false;
+
+        int rowTop = holder.itemView.getTop();
+        int rowBottom = holder.itemView.getBottom();
+        int contentTop = leaderboardRecycler.getPaddingTop();
+        int contentBottom = leaderboardRecycler.getHeight() - leaderboardRecycler.getPaddingBottom();
+
+        int intersection = Math.min(rowBottom, contentBottom) - Math.max(rowTop, contentTop);
+        int rowHeight = Math.max(1, holder.itemView.getHeight());
+        float visibleFraction = Math.max(0f, intersection) / (float) rowHeight;
+
+        boolean visibleEnoughToHide;
+        if (intersection <= 0) {
+            visibleEnoughToHide = false;
+        } else if (!hasUserScrolledLeaderboard) {
+            // Initial render: avoid hiding when only a tiny sliver is visible by default.
+            visibleEnoughToHide = visibleFraction >= 0.85f;
+        } else {
+            // After user scroll interaction, hide as soon as any hint appears.
+            visibleEnoughToHide = true;
+        }
+
+        return visibleEnoughToHide;
+    }
+
+    private boolean isCurrentUserRecord(User user) {
+        if (user == null) return false;
+        if (currentUserId != null && user.userId != null && user.userId.equals(currentUserId)) {
+            return true;
+        }
+        return currentUserEmail != null
+                && user.email != null
+                && currentUserEmail.equalsIgnoreCase(user.email);
+    }
+
+    private void ensureMyRankCardOnTop() {
+        if (myRankCard == null) return;
+        myRankCard.bringToFront();
+        myRankCard.setTranslationZ(32f);
+        myRankCard.invalidate();
     }
 
     class LeaderboardAdapter extends RecyclerView.Adapter<LeaderboardAdapter.ViewHolder> {
@@ -529,13 +694,45 @@ public class LeaderboardActivity extends AppCompatActivity {
         @Override
         public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
             User user = users.get(position);
-            holder.rank.setText(String.valueOf(position + 1));
-            holder.name.setText(user.username != null ? user.username : "Anonymous");
-            
-            if (sortByTerritory) {
-                holder.value.setText(formatSurface(user.totalAreaClaimed));
+            int rankNum = position + 1;
+            holder.rank.setText(String.valueOf(rankNum));
+            String displayName = user.username != null ? user.username : "Anonymous";
+            boolean isCurrentUser = isCurrentUserRecord(user);
+            holder.name.setText(isCurrentUser ? "You • " + displayName : displayName);
+
+            if (rankNum == 1) {
+                holder.rankContainer.setCardBackgroundColor(Color.parseColor("#FFD700"));
+                holder.rank.setTextColor(Color.BLACK);
+            } else if (rankNum == 2) {
+                holder.rankContainer.setCardBackgroundColor(Color.parseColor("#C0C0C0"));
+                holder.rank.setTextColor(Color.BLACK);
+            } else if (rankNum == 3) {
+                holder.rankContainer.setCardBackgroundColor(Color.parseColor("#CD7F32"));
+                holder.rank.setTextColor(Color.BLACK);
             } else {
+                holder.rankContainer.setCardBackgroundColor(Color.parseColor("#2A2A2A"));
+                holder.rank.setTextColor(Color.WHITE);
+            }
+
+            MaterialCardView rowCard = (MaterialCardView) holder.itemView;
+            if (isCurrentUser) {
+                rowCard.setStrokeColor(Color.parseColor("#FF5A1F"));
+                rowCard.setStrokeWidth(4);
+                rowCard.setCardBackgroundColor(Color.parseColor("#2BFF5A1F"));
+                holder.name.setTextColor(Color.parseColor("#FFF3E8"));
+            } else {
+                rowCard.setStrokeColor(Color.parseColor("#1AFFFFFF"));
+                rowCard.setStrokeWidth(2);
+                rowCard.setCardBackgroundColor(ContextCompat.getColor(LeaderboardActivity.this, R.color.surface_variant));
+                holder.name.setTextColor(ContextCompat.getColor(LeaderboardActivity.this, R.color.white));
+            }
+
+            if (selectedTabIndex == 0) {
+                holder.value.setText(formatSurface(user.totalAreaClaimed));
+            } else if (selectedTabIndex == 1) {
                 holder.value.setText(String.format(Locale.US, "%.1f km", user.totalDistanceWalked / 1000.0));
+            } else if (selectedTabIndex == 2) {
+                holder.value.setText(String.format(Locale.US, "%,d steps", user.totalSteps));
             }
 
             holder.itemView.setOnClickListener(v -> {
@@ -551,11 +748,13 @@ public class LeaderboardActivity extends AppCompatActivity {
 
         class ViewHolder extends RecyclerView.ViewHolder {
             TextView rank, name, value;
+            MaterialCardView rankContainer;
             ViewHolder(View itemView) {
                 super(itemView);
                 rank = itemView.findViewById(R.id.rank_text);
                 name = itemView.findViewById(R.id.username_text);
                 value = itemView.findViewById(R.id.value_text);
+                rankContainer = itemView.findViewById(R.id.rank_container);
             }
         }
     }
