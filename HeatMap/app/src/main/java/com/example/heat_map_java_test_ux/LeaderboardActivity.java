@@ -550,7 +550,11 @@ public class LeaderboardActivity extends AppCompatActivity {
     }
 
     private String formatSurface(double areaM2) {
-        return String.format(Locale.US, "%.3f km²", areaM2 / 1_000_000.0);
+        // Switch to km² only when the area reaches one million square meters.
+        if (areaM2 >= 1_000_000.0) {
+            return String.format(Locale.US, "%.2f km²", areaM2 / 1_000_000.0);
+        }
+        return String.format(Locale.US, "%,.0f m²", areaM2);
     }
 
     private void sortAndDisplay() {

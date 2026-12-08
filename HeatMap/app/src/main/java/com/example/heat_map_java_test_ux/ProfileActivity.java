@@ -273,7 +273,12 @@ public class ProfileActivity extends AppCompatActivity {
                 double distKm = totalDistanceMeters / 1000.0;
 
                 // Always display in km² to save space and for better readability as the territory grows
-                areaStat.setText(String.format(Locale.US, "%.3f km²", areaKm2));
+                // Use m² for smaller territories and km² from exactly 1 km².
+                if (totalAreaM2 >= 1_000_000.0) {
+                    areaStat.setText(String.format(Locale.US, "%.2f km²", areaKm2));
+                } else {
+                    areaStat.setText(String.format(Locale.US, "%,.0f m²", totalAreaM2));
+                }
 
                 distanceStat.setText(String.format(Locale.US, "%.1f km", distKm));
 
